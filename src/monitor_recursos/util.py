@@ -8,7 +8,7 @@ import time
 
 APP_ID = "io.github.emersonlimaa.MonitorRecursos"
 APP_NAME = "Monitor de Recursos"
-VERSION = "1.0.0"
+VERSION = "1.0.1"
 
 _UNITS = ("B", "KB", "MB", "GB", "TB", "PB")
 
