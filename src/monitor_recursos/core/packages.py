@@ -287,6 +287,30 @@ def apt_version(pkg: str) -> str:
     return out.strip() if rc == 0 else ""
 
 
+_ACAO_APT = re.compile(r"^(Remv|Purg)\s+(\S+)")
+
+
+def apt_saidas(out: str) -> list[str]:
+    """Os pacotes que uma simulação do apt tiraria (linhas Remv/Purg), sem a arquitetura."""
+    return [m.group(2).split(":", 1)[0] for m in map(_ACAO_APT.match, out.splitlines()) if m]
+
+
+def orfaos_de_antes() -> set[str]:
+    """O que um autoremove já tiraria agora: sobras de instalações antigas, que têm a limpeza própria."""
+    _rc, out = run(["apt-get", "-s", "autoremove", "--purge"], timeout=120)
+    return set(apt_saidas(out))
+
+
+def so_desta_remocao(saem: list[str], pedidos: list[str], antes: set[str]) -> list[str]:
+    """Da simulação com --auto-remove, fica o que foi pedido e o que ficou sem uso por causa dele.
+
+    O --auto-remove do apt leva junto todas as sobras que já existiam (o firmware velho de uma placa, uma biblioteca
+    de outro app já removido). Elas não fazem parte desta remoção: nem entram na conta nem podem barrá-la.
+    """
+    pedidos_base = {p.split(":", 1)[0] for p in pedidos}
+    return [p for p in saem if p in pedidos_base or p not in antes]
+
+
 def simulate_apt_removal(targets: list[App], purge: bool = True,
                          autoremove: bool = True) -> RemovalPlan:
     """Pergunta ao apt o que sairia, sem mudar nada no sistema."""
@@ -308,13 +332,10 @@ def simulate_apt_removal(targets: list[App], purge: bool = True,
     argv += names
     rc, out = run(argv, timeout=120)
     inventory = apt_packages()
-    removed: list[tuple[str, int]] = []
-    for line in out.splitlines():
-        m = re.match(r"^(Remv|Purg)\s+(\S+)", line)
-        if m:
-            pkg = m.group(2).split(":", 1)[0]
-            size = inventory.get(pkg).size if pkg in inventory else 0
-            removed.append((pkg, size))
+    saem = apt_saidas(out)
+    if autoremove:
+        saem = so_desta_remocao(saem, names, orfaos_de_antes())
+    removed: list[tuple[str, int]] = [(pkg, inventory[pkg].size if pkg in inventory else 0) for pkg in saem]
     if rc != 0 and not removed:
         msg = ""
         for line in out.splitlines():

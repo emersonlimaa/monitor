@@ -164,26 +164,34 @@ def validate_apt(names: list[str]) -> list[str]:
     return clean
 
 
+def _apt_saem(argv: list[str]) -> list[str]:
+    rc = subprocess.run(argv, capture_output=True, text=True, env=env(), errors="replace")
+    return [m.group(2).split(":")[0] for m in
+            (re.match(r"^(Remv|Purg)\s+(\S+)", ln) for ln in rc.stdout.splitlines()) if m]
+
+
 def cmd_remove_apt(args: list[str]) -> None:
     pkgs = validate_apt(args)
     status("Verificando o que será removido…")
     progress(-1)
-    plan_argv = ["apt-get", "-s", "remove", "--purge", "--auto-remove"] + pkgs
-    rc = subprocess.run(plan_argv, capture_output=True, text=True,
-                        env=env(), errors="replace")
-    victims = [m.group(2).split(":")[0] for m in
-               (re.match(r"^(Remv|Purg)\s+(\S+)", ln) for ln in rc.stdout.splitlines())
-               if m]
+    # Sai o pedido e o que ficou sem uso por causa dele. O --auto-remove do apt levaria junto todas as sobras que já
+    # existiam (o firmware velho de uma placa...): elas ficam para a limpeza própria e não podem barrar esta remoção.
+    antes = set(_apt_saem(["apt-get", "-s", "autoremove", "--purge"]))
+    victims = [v for v in _apt_saem(["apt-get", "-s", "remove", "--purge", "--auto-remove"] + pkgs)
+               if v in pkgs or v not in antes]
     for v in victims:
+        if not NAME_RE.match(v):
+            fail("O apt respondeu um nome de pacote inválido.")
         if pk.is_protected_apt(v):
             fail(f"A remoção foi cancelada: ela levaria “{v}”, que o sistema precisa.")
     if not victims:
         fail("Nada a remover.")
+    extras = [v for v in victims if v not in pkgs]
     status(f"Removendo {len(victims)} item(ns)…")
-    argv = ["apt-get", "-y", "--purge", "--auto-remove",
+    argv = ["apt-get", "-y", "--purge",
             "-o", "APT::Status-Fd=1", "-o", "Dpkg::Use-Pty=0",
             "-o", "Dpkg::Options::=--force-confdef",
-            "remove"] + pkgs
+            "remove"] + pkgs + extras
     if DRY:
         argv.insert(1, "-s")
     code = stream(argv, apt_translator(len(victims)))
